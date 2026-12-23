@@ -55,6 +55,17 @@ Frames that change depending on what rendered before them usually come from one 
 
 Keep footage and anything graded with it on one canvas, and type and UI on a second canvas above it, so text stays crisp and is never filtered with the picture.
 
+## Surface-anchored painterly 3D (opt-in)
+
+When the brief calls for painted scenery, use the surface itself as the canvas instead of applying a full-screen oil-paint filter. [Aaron Porter's original visual walkthrough](https://x.com/Aaron_porter/status/2135457312735453210) builds up a clay model with base pigment and overlapping brush marks. Adapt the technique to the subject; the following is one independent implementation pattern.
+
+- Author strokes in a mesh's UV or object-space tangent plane, with three on-surface anchors and different brush radii at the anchors. Sweep the variable brush footprint along the path, clip to the surface and keep texture coordinates stable as the camera moves.
+- Make the envelope uneven with seeded coarse noise and use finer noise elongated along the local stroke direction to suggest bristles. Vary pressure and translucency to preserve glimpses of the base pigment.
+- Lay larger color masses first, fill with smaller strokes, then add restrained light/dark dabs and pale flecks along the grain. Give each stroke a facing/brush tilt direction and bias pigment brightness toward the light; do not overwrite depth, shadows, or the mesh silhouette.
+- Generate the stroke data once from asset-local seeds. In `renderAt(t)` evaluate camera, lights and any reveal from time rather than incrementally painting new pixels. For production scenes, bake/mipmap or batch the stable layers, cap density per material and validate an appropriate frame-cost budget. Use matched stills and actual motion at shallow viewing angles to check for swimming or shimmer; seek backwards and reload with the same seed.
+
+A self-contained [painterly surface example](https://github.com/BintzGavin/helios/tree/main/examples/painterly-surface-animation) demonstrates the pattern on a convex 3D stone with a CPU Canvas 2D orthographic projection, a changing directional light and deterministic stage reveals. For perspective or concave scenes use the same material principles with depth-tested geometry or mesh textures in a real 3D renderer.
+
 ## Text the checker can see
 
 `helios verify page.html --cues lyrics.srt` checks that every cue is on screen at its time. DOM and SVG text is found automatically. Text drawn on a canvas is invisible to it, so declare what each frame draws:

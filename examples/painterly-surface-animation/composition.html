@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Surface pigment | Helios</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #eae1cf; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+<canvas id="study" width="960" height="540" aria-label="A rotating stone with layered painterly pigment"></canvas>
+<script>
+// CPU-only orthographic renderer for a convex mesh. All paint lives in each
+// triangle's *object-space* tangent plane; projection and illumination are
+// evaluated from t. No screenshots, screen-space noise, or accumulated state.
+const canvas = document.getElementById('study');
+const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+const W = canvas.width, H = canvas.height;
+const SEED = 20261222, TAU = Math.PI * 2;
+const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
+const mix = (a,b,t) => a+(b-a)*t;
+const smooth = x => { x=clamp(x); return x*x*(3-2*x); };
+const span = (t,a,b) => smooth((t-a)/(b-a));
+const add=(a,b)=>a.map((v,i)=>v+b[i]), sub=(a,b)=>a.map((v,i)=>v-b[i]);
+const mul=(a,s)=>a.map(v=>v*s), dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+const norm=a=>mul(a,1/Math.hypot(...a));
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const lerp=(a,b,t)=>a.map((v,i)=>mix(v,b[i],t));
+const css = c => 'rgb('+c.map(v=>Math.round(clamp(v,0,255))).join(',')+')';
+const shade=(c,light)=>c.map(v=>v*light);
+
+// Integer hash. Seed enters only at precomputation; no changing grain in renderAt.
+function rng(seed) {
+  let n=seed>>>0;
+  return () => { n=(n+0x6d2b79f5)>>>0; let h=Math.imul(n^(n>>>15),n|1);
+    h^=h+Math.imul(h^(h>>>7),h|61); return ((h^(h>>>14))>>>0)/4294967296; };
+}
+function path(points) {
+  const p=new Path2D(); p.moveTo(...points[0]); for (const q of points.slice(1)) p.lineTo(...q);
+  p.closePath(); return p;
+}
+function trianglePoint(tri,random) {
+  const s=Math.sqrt(random()), r=random();
+  return add(add(mul(tri[0],1-s),mul(tri[1],s*(1-r))),mul(tri[2],s*r));
+}
+function inside(p,tri) {
+  const sign=(a,b)=>((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]));
+  return sign(tri[0],tri[1])>=-1e-8 && sign(tri[1],tri[2])>=-1e-8 && sign(tri[2],tri[0])>=-1e-8;
+}
+function fit(p,center,tri) {
+  for(let i=0;i<10&&!inside(p,tri);i++) p=lerp(center,p,0.65);
+  return inside(p,tri)?p:center;
+}
+const palette = [[190,185,165],[224,213,180],[131,148,146],[80,117,126],
+  [153,151,137],[185,163,119],[216,205,177],[107,125,129],[232,220,190]];
+
+// Sweep circular footprints along the three surface anchors; use a fluctuating
+// envelope for rough paint and narrow paths along its tangent for bristle grain.
+function makeStroke(tri,normal,u,v,random,config,index) {
+  const c=trianglePoint(tri,random), angle=config.angle+(random()-.5)*1.15;
+  const tangent=[Math.cos(angle),Math.sin(angle)], perp=[-tangent[1],tangent[0]];
+  const length=config.length*(.65+random()*.9), radius=config.radius*(.65+random()*.8);
+  const a=fit(add(c,mul(tangent,-length/2)),c,tri), b=fit(add(c,mul(perp,(random()-.5)*radius)),c,tri);
+  const d=fit(add(c,mul(tangent,length/2)),c,tri);
+  const radii=[radius*(.12+random()*.42),radius*(.78+random()*.4),radius*(.12+random()*.48)];
+  // Solve control point so the curve passes through middle anchor at 0.5.
+  const control=sub(mul(b,2),mul(add(a,d),.5));
+  const point=t=>add(add(mul(a,(1-t)**2),mul(control,2*(1-t)*t)),mul(d,t*t));
+  const radiusAt=t=>t<.5?mix(radii[0],radii[1],t*2):mix(radii[1],radii[2],(t-.5)*2);
+  const count=32, edgeA=[], edgeB=[];
+  const axes=[];
+  for(let j=0;j<=count;j++) {
+    const t=j/count, p=point(t), delta=sub(point(clamp(t+.01)),point(clamp(t-.01)));
+    const side=Math.hypot(...delta)<1e-8?perp:norm([-delta[1],delta[0]]);
+    const pressure=radiusAt(t);
+    axes.push({p,side,r:pressure});
+    edgeA.push(add(p,mul(side,pressure*(.83+.13*Math.sin(j*1.4)+random()*.22))));
+    edgeB.push(add(p,mul(side,-pressure*(.83+.13*Math.sin(j*1.8)+random()*.22))));
+  }
+  const envelope=[...edgeA,...edgeB.reverse()];
+  const body=path(envelope);
+  const winding=envelope.reduce((area,p,i)=>{const q=envelope[(i+1)%envelope.length];return area+p[0]*q[1]-p[1]*q[0];},0);
+  // Round ends complete the disk sweep (the envelope between sample
+  // centers is the variable-width portion). Both caps follow the anchors.
+  for(const i of [0,count]){
+    const {p,r}=axes[i]; body.moveTo(p[0]+r*.8,p[1]);
+    body.arc(p[0],p[1],r*.8,0,winding<0?-TAU:TAU,winding<0);body.closePath();
+  }
+  // Several thin, broken ribbons. Each is stable in local coordinates and has
+  // an independent seed, imparting long grain without a screen-space texture.
+  const bristles=new Path2D();
+  for(let k=0;k<8;k++){
+    const offset=(random()-.5)*1.65, width=.014+random()*.045;
+    const start=Math.floor(random()*10), end=Math.min(count,start+10+Math.floor(random()*24));
+    const upper=[],lower=[];
+    for(let j=start;j<=end;j++) {
+      const {p,side,r}=axes[j], center=offset+(random()-.5)*.065;
+      upper.push(add(p,mul(side,r*(center+width))));
+      lower.push(add(p,mul(side,r*(center-width))));
+    }
+    bristles.addPath(path([...upper,...lower.reverse()]));
+  }
+  // Angular pigment bias: strokes laid on different brush tilt directions
+  // receive a different small light-facing accent. This is artistic lighting,
+  // not a physically-based normal-map replacement.
+  const facing=norm(add(normal,mul(add(mul(u,tangent[0]),mul(v,tangent[1])),.35+random()*.35)));
+  return {body,bristles,facing,anchors:[a,b,d],radii,
+    color:config.colors[Math.floor(random()*config.colors.length)],
+    opacity:config.opacity*(.55+random()*.45),order:index};
+}
+function mesh() {
+  const phi=(1+Math.sqrt(5))/2;
+  const points=[[-1,phi,0],[1,phi,0],[-1,-phi,0],[1,-phi,0],[0,-1,phi],[0,1,phi],
+    [0,-1,-phi],[0,1,-phi],[phi,0,-1],[phi,0,1],[-phi,0,-1],[-phi,0,1]];
+  const indices=[[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],
+    [11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],
+    [4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]];
+  const random=rng(SEED);
+  const vertices=points.map(p=>{p=norm(p); const s=.94+random()*.13;
+    return [p[0]*1.18*s+.13*p[1],Math.max(-.76,p[1]*1.14*s),p[2]*.92*s];});
+  return indices.map((idx,id)=>{
+    let [a,b,c]=idx.map(i=>vertices[i]);
+    let n=norm(cross(sub(b,a),sub(c,a)));
+    if(dot(n,add(add(a,b),c))<0){[b,c]=[c,b];n=mul(n,-1);}
+    const u=norm(sub(b,a)), v=norm(cross(n,u)), tri=[[0,0],[Math.hypot(...sub(b,a)),0],
+      [dot(sub(c,a),u),dot(sub(c,a),v)]];
+    const rand=rng(SEED+id*1013), angle=.3+rand()*2;
+    const base=palette[[0,0,4,4,6,0,0,2,3,6][Math.floor(rand()*10)]].slice();
+    const groups=[
+      {number:16,length:.75,radius:.115,opacity:.86,colors:palette,angle},
+      {number:15,length:.35,radius:.055,opacity:.80,colors:palette,angle},
+      {number:9,length:.09,radius:.028,opacity:.78,colors:[palette[1],palette[3],palette[4]],angle},
+      {number:15,length:.055,radius:.017,opacity:.9,colors:[palette[1],palette[6],palette[8]],angle}
+    ];
+    const strokes=groups.map(group=>Array.from({length:group.number},
+      (_,i)=>makeStroke(tri,n,u,v,rand,group,i)));
+    return {a,b,c,n,u,v,tri,clip:path(tri),base,strokes};
+  });
+}
+const faces=mesh();
+const phases=[[1.5,3.6],[3.4,5.2],[4.9,6.4],[5.5,7.0]];
+const stageNames=['CLAY', 'BASE PIGMENT', 'BROAD SWEEPS', 'SHORT MARKS', 'DABS + FLECKS', 'SURFACE STUDY'];
+
+// Only exposed to the browser regression, not a rendering API or production
+// runtime dependency. The test checks that all authored anchors lie on faces.
+window.pigmentStudy = {
+  faceCount:faces.length, strokeCount:faces.reduce((s,f)=>s+f.strokes.flat().length,0),
+  anchorsValid:faces.every(f=>f.strokes.flat().every(s=>s.anchors.every(p=>inside(p,f.tri))&&s.radii.every(r=>r>0))),
+  maxStrokesPerFace: Math.max(...faces.map(f=>f.strokes.flat().length)),
+  materialSignature: () => JSON.stringify(faces.map(f=>f.strokes.flat().map(s=>[s.anchors,s.radii,s.color,s.opacity,s.facing])))
+};
+
+window.renderAt=t=>{
+  t=clamp(t,0,10);
+  ctx.resetTransform(); ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
+  const backdrop=ctx.createRadialGradient(525,220,35,480,270,600);
+  backdrop.addColorStop(0,'#f6f0de'); backdrop.addColorStop(1,'#cec1a6');
+  ctx.fillStyle=backdrop;ctx.fillRect(0,0,W,H);
+  const yaw=-.72+t*.145, pitch=.19+.045*Math.sin(t*.42);
+  const camera=norm([Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch)]);
+  const right=norm(cross([0,1,0],camera)), up=cross(camera,right);
+  // A moving directional light is separate from camera motion and local grain.
+  const sun=norm([-.45+.95*span(t,6.3,10),.8,.55-.9*span(t,6.3,10)]);
+  const scale=208+19*span(t,7,9.8), center=[565,267];
+  const vector=p=>[dot(p,right)*scale,-dot(p,up)*scale];
+  const proj=p=>add(center,vector(p));
+  // Diffuse pooled contact shadow: scene grounding only, not paint.
+  ctx.save();ctx.translate(center[0]+16,center[1]+scale*.8);
+  ctx.scale(1,.21);
+  const shadow=ctx.createRadialGradient(0,0,5,0,0,225);
+  shadow.addColorStop(0,'rgba(62,50,30,.27)'); shadow.addColorStop(.6,'rgba(62,50,30,.12)');
+  shadow.addColorStop(1,'rgba(62,50,30,0)');ctx.fillStyle=shadow;
+  ctx.fillRect(-240,-240,480,480);ctx.restore();
+
+  const visible=faces.filter(f=>dot(f.n,camera)>0).sort((a,b)=>
+    dot(add(add(a.a,a.b),a.c),camera)-dot(add(add(b.a,b.b),b.c),camera));
+  for(const f of visible){
+    // Convex opaque mesh plus a local affine basis provides visibility and
+    // exact orthographic attachment, without a depth-buffer or GPU.
+    const origin=proj(f.a), x=vector(f.u), y=vector(f.v);
+    ctx.save();ctx.setTransform(x[0],x[1],y[0],y[1],origin[0],origin[1]);
+    const illumination=.56+.44*Math.max(0,dot(f.n,sun));
+    const base=lerp([194,191,181],f.base,span(t,.65,1.55));
+    ctx.fillStyle=css(shade(base,illumination));
+    // Tiny overlap below the clipped texture prevents antialias seams between
+    // adjoining triangles; paint itself remains constrained by the triangle.
+    ctx.strokeStyle=ctx.fillStyle;ctx.lineWidth=.004;
+    ctx.stroke(f.clip);ctx.fill(f.clip);ctx.clip(f.clip);
+    for(let g=0;g<f.strokes.length;g++) {
+      const progress=span(t,...phases[g]);
+      if(progress===0)continue;
+      for(const s of f.strokes[g]){
+        const alpha=clamp(progress*(f.strokes[g].length+3)-s.order)*s.opacity;
+        if(alpha===0)continue;
+        const light=.86*illumination+.14*Math.max(0,dot(s.facing,sun));
+        ctx.globalAlpha=alpha*.81;
+        ctx.fillStyle=css(shade(s.color,light));ctx.fill(s.body);
+        ctx.globalAlpha=alpha*.55;ctx.fillStyle=css(shade(s.color,light*1.18));
+        ctx.fill(s.bristles);
+      }
+    }
+    ctx.restore();
+  }
+
+  ctx.fillStyle='#5c5140';ctx.font='600 11px system-ui,sans-serif';ctx.letterSpacing='2px';
+  ctx.fillText('MATERIAL LAB / 01',46,54);ctx.letterSpacing='0px';
+  ctx.fillStyle='#352e24';ctx.font='italic 46px Georgia,serif';ctx.fillText('Pigment',42,119);
+  ctx.font='400 14px system-ui,sans-serif';ctx.fillStyle='#6c614e';
+  ctx.fillText('Brushwork anchored',47,149);ctx.fillText('to a rotating mesh.',47,169);
+  const stage=t<.65?0:t<1.5?1:t<3.4?2:t<4.9?3:t<7?4:5;
+  ctx.font='600 10px system-ui,sans-serif';ctx.letterSpacing='1.6px';
+  ctx.fillStyle='#6c614e';ctx.fillText(stageNames[stage],47,447);ctx.letterSpacing='0px';
+  ctx.fillStyle='#b6a58c';ctx.fillRect(47,459,132,2);
+  ctx.fillStyle='#5c5140';ctx.fillRect(47,459,132*t/10,2);
+};
+window.renderAt(0);
+</script>
+</html>
