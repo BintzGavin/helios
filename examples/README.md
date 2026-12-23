@@ -37,6 +37,7 @@ precisely because they were being treated as a template to imitate.
 ## Graphics and data
 
 - **[threejs-canvas-animation](./threejs-canvas-animation/)** — Three.js on Canvas.
+- **[reference-cel-character](./reference-cel-character/)** — measured 3D character forms, tangent-space normal maps, and independently relit two-tone cel shading.
 - **[painterly-surface-animation](./painterly-surface-animation/)** — seeded, layered brush pigment fixed to 3D surfaces, projected on Canvas 2D with independent camera and light motion.
 - **[pixi-canvas-animation](./pixi-canvas-animation/)** — Pixi.js on Canvas.
 - **[d3-animation](./d3-animation/)** — D3 data-driven animation.

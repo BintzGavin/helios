@@ -66,6 +66,16 @@ When the brief calls for painted scenery, use the surface itself as the canvas i
 
 A self-contained [painterly surface example](https://github.com/BintzGavin/helios/tree/main/examples/painterly-surface-animation) demonstrates the pattern on a convex 3D stone with a CPU Canvas 2D orthographic projection, a changing directional light and deterministic stage reveals. For perspective or concave scenes use the same material principles with depth-tested geometry or mesh textures in a real 3D renderer.
 
+## Reference-guided 3D cel shading (opt-in)
+
+When a brief calls for a reference-matched 3D character with a two-tone illustrated look, split geometry evidence from shading evidence. An [independent workflow demonstration](https://x.com/gamemangaanime/status/2135703201211146331) reports using generated normal maps and measured turnarounds to guide a code-built mesh. Generated maps can suggest surface orientation, but they neither establish real geometry nor prove reconstruction accuracy. Helios renders the composition; it does not generate the reference or reconstruct the model.
+
+- Align authorized front/side/back views and face landmarks. Record proportions and their uncertainty, make a genuinely 3D mesh, and compare equivalent orthographic views and silhouettes before evaluating shading. Check joints and rig deformation for an animated figure.
+- Register the map to stable mesh UVs, validate the space and handedness of its normal directions, and convert view-space estimates into a coherent tangent-space texture when appropriate. Decode normals as linear data, normalize after sampling, use mipmaps where supported, and verify oblique/seam views.
+- Choose two fixed material tones from a light-direction threshold. Evaluate model, camera and light transforms from `renderAt(t)`. With camera/geometry fixed, toggle the normal map and verify that only shading changes; with map/geometry fixed, relight, orbit and seek out of order. Inspect real motion for stepping, aliasing and temporal popping before delivery.
+
+The [reference cel character example](https://github.com/BintzGavin/helios/tree/main/examples/reference-cel-character) independently demonstrates these separations on a small original, code-authored bust and synthetic tangent-space map; it is not a model generator or a general 3D engine. Its local CPU verifier checks exact silhouette/depth identity, two-tone materials, a flat-normal negative control and repeatable seeks.
+
 ## Text the checker can see
 
 `helios verify page.html --cues lyrics.srt` checks that every cue is on screen at its time. DOM and SVG text is found automatically. Text drawn on a canvas is invisible to it, so declare what each frame draws:
