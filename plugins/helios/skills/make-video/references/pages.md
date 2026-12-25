@@ -26,6 +26,26 @@ window.renderAt = async (t) => {
 };
 ```
 
+## Shot table
+
+Write the shots down before animating, and check against the same file until the clip ships:
+
+```json
+{ "fps": 24, "maxFrameMs": 250, "shots": [
+  { "name": "approach", "start": 0, "end": 2, "at": 1, "reference": "refs/approach.png", "maxReferenceDifference": 1 },
+  { "name": "night", "start": 2, "end": 6 }
+] }
+```
+
+```bash
+npx -y @helios-project/cli@latest verify page.html --shots shots.json --sheet shots.png                  # before the render
+npx -y @helios-project/cli@latest verify page.html --shots shots.json --clip video.mp4 --sheet shots.png  # after it
+```
+
+It checks the first, middle (or `at`) and last frame of each shot, and draws one row per shot: reference, page, clip, difference. Open the sheet. The numbers catch a wrong, stale or offset frame, not an ugly one.
+
+For 3D that must match a model, keep the dimensions, lights and camera poses in one JSON file, render the references from it in Blender (or another tool), and build the three.js scene from the same file. See the [measured reference example](https://github.com/BintzGavin/helios/tree/main/examples/measured-reference-shots). Let the camera pass through each measured pose at the shot's `at` time, and set `maxReferenceDifference` just above what a correct match scores.
+
 ## DOM and CSS pages
 
 Set styles from `t`. This is also the simplest way to use real HTML text, SVG and layout:

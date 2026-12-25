@@ -248,6 +248,74 @@ describe('still and sheet commands', () => {
         expect(exitSpy).toHaveBeenCalledWith(1);
       });
     });
+
+    describe('--shots', () => {
+      let dir: string;
+      const shotFile = (content: unknown) => {
+        const file = path.join(dir, 'shots.json');
+        fs.writeFileSync(file, JSON.stringify(content));
+        return file;
+      };
+      const run = (...args: string[]) => program.parseAsync(['node', 'test', 'verify', 'page.html', '--width', '160', '--height', '90', ...args]);
+      const table = { fps: 10, shots: [{ name: 'a', start: 0, end: 1 }, { name: 'b', start: 1, end: 2, at: 1.2 }] };
+
+      beforeEach(() => {
+        vi.mocked(fs.writeFileSync).mockRestore();
+        vi.mocked(fs.mkdirSync).mockRestore();
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'helios-verify-shots-'));
+        // Shot b is three times as slow as shot a.
+        vi.mocked(captureFrames).mockImplementation(async (_url, times, options) => times.map((t, i) => {
+          options?.onFrame?.(i, t < 1 ? 20 : 60);
+          return boxPng(10 + Math.round(t * 10));
+        }));
+      });
+      afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+      it('samples the first, chosen and last frame of each shot, without needing a duration', async () => {
+        await run('--shots', shotFile(table));
+        const times = [0, 0.4, 0.9, 1, 1.2, 1.9];
+        expect(vi.mocked(captureFrames).mock.calls.map((call) => call[1])).toEqual([times, [...times].reverse()]);
+        expect(probeComposition).not.toHaveBeenCalled();
+        expect(exitSpy).not.toHaveBeenCalled();
+        expect(logs()).toContain('2 shots, 6 frames checked; slowest shot 60 ms a frame; about 0.8s to draw every frame on one worker.');
+      });
+
+      it('fails a shot over the render budget, and names only that one', async () => {
+        await run('--shots', shotFile({ ...table, maxFrameMs: 50 }));
+        expect(exitSpy).toHaveBeenCalledWith(1);
+        expect(errors()).toContain('"b" takes 60 ms a frame, over the 50 ms budget');
+        expect(errors()).not.toContain('"a" takes');
+      });
+
+      it('measures the reference, and fails only past the shot\'s own limit', async () => {
+        fs.writeFileSync(path.join(dir, 'ref.png'), boxPng(80));
+        const shot = (extra: object) => shotFile({ fps: 10, shots: [{ name: 'a', start: 0, end: 1, reference: 'ref.png', ...extra }] });
+        const stdout: string[] = [];
+        vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: any) => { stdout.push(String(chunk)); return true; }) as any);
+        await run('--shots', shot({}), '--json');
+        const result = JSON.parse(stdout.join(''));
+        expect(result.ok).toBe(true);
+        // Two 20x20 boxes that do not overlap, in 160x90.
+        expect(result.shots.shots[0].reference.changed).toBeCloseTo((800 / 14400) * 100, 5);
+        expect(exitSpy).not.toHaveBeenCalled();
+        await run('--shots', shot({ maxReferenceDifference: 5 }), '--json');
+        expect(exitSpy).toHaveBeenCalledWith(1);
+      });
+
+      it('says which seconds no shot covers', async () => {
+        await run('--shots', shotFile({ fps: 10, shots: [{ name: 'a', start: 0.5, end: 1 }] }));
+        expect(logs()).toContain('No shot covers 0s to 0.5s, so nothing there was checked.');
+      });
+
+      it('rejects flags that need a table, and a table longer than the video', async () => {
+        await run('--duration', '2', '--clip', 'out.mp4');
+        expect(errors()).toContain('--clip needs a shot table: pass --shots <file>');
+        await run('--shots', shotFile(table), '--duration', '1.5');
+        expect(errors()).toContain('The shot table runs to 2s, past the 1.5s duration');
+        await run('--shots', shotFile(table), '--clip', path.join(dir, 'gone.mp4'));
+        expect(errors()).toContain('gone.mp4 does not exist');
+      });
+    });
   });
 
   describe('sheet', () => {

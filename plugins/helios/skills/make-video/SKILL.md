@@ -122,6 +122,8 @@ Fix the page, check again, and render again. Then check the file itself:
 npx -y @helios-project/cli@latest check video.mp4   # flashing above the WCAG 2.3.1 limit, colour tags, frame count
 ```
 
+For a video with several shots, or one that must match reference images, list the shots once in a [shot table](references/pages.md#shot-table) and check the page, the references, the render budget and the finished clip against it.
+
 ## 4. Music and sound
 
 `--audio` muxes an audio file. To sync visuals to the music, analyse it first:
@@ -143,6 +145,7 @@ Load that file in the page and read it at `t`: cut on downbeats, punch on kicks,
 | Frames differ between two renders, or `verify` fails | Something isn't a function of `t`: an unseeded `Math.random()`, a counter or a timer. On a canvas, also a pixel readback without `willReadFrequently`, or context state left from the last frame. See [references/pages.md](references/pages.md#canvas-webgl-and-threejs). |
 | `verify --cues` says a cue is not on screen | Show each cue for its whole time. Text drawn on a canvas must be declared: `window.heliosDrawnText?.add(text)`. |
 | `unknown command 'check'` or `'analyze'`, or `unknown option '--cues'` | They need CLI 0.47.0 or later (`@latest` gets it); a cached or pinned 0.46.0 lacks them. Instead of `check`: run `sheet --strip` over every fast, bright or high-contrast moment, look for more than three bright/dark flips in any second, and tell the user the automated check didn't run. Instead of `analyze`: use a beat tracker you have (aubio, librosa) and say timings are approximate. Instead of `--cues`: take a `still` at the middle of each cue. |
+| `unknown option '--shots'` | It needs a CLI later than 0.47.0. Instead: run `sheet --at` with each shot's first, middle and last frame, then extract the same frames from the MP4 with ffmpeg and compare the two by eye. |
 | `check` reports flashing | More than three flashes in a second can trigger seizures. Slow the strobe, shrink the flashing area, or lower its contrast. |
 | Blank WebGL frames | Draw inside `renderAt` (or a rAF loop), not once at load. |
 

@@ -13,6 +13,8 @@ export interface CaptureFramesOptions {
   browserConfig?: BrowserConfig;
   /** How long a frame may wait for fonts, media or the page's hook. Defaults to 30s. */
   stabilityTimeout?: number;
+  /** Called after each frame with its index and the milliseconds it took to draw and capture. */
+  onFrame?: (index: number, ms: number) => void;
 }
 
 export interface ReadFrameTextOptions {
@@ -162,10 +164,12 @@ async function captureWithPool(pool: BrowserPool, url: string, times: number[], 
   const region = options.crop ?? (scale !== 1 ? { x: 0, y: 0, width: options.width ?? 1920, height: options.height ?? 1080 } : undefined);
   const clip = region ? { ...region, scale } : undefined;
   const frames: Buffer[] = [];
-  for (const t of times) {
+  for (const [i, t] of times.entries()) {
+    const start = performance.now();
     await timeDriver.setTime(page, t);
     const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, ...(clip ? { clip } : {}) });
     frames.push(Buffer.from(data, 'base64'));
+    options.onFrame?.(i, performance.now() - start);
   }
   if (pool.capturedErrors.length > 0) throw pool.capturedErrors[0];
   return frames;
