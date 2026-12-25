@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Paper Lighthouse</title>
+<style>html,body{margin:0;overflow:hidden;background:#a9cbd6}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js"}}</script>
+</head>
+<body>
+<canvas id="c" width="960" height="540"></canvas>
+<script type="module">
+import * as THREE from 'three';
+
+const W = 960, H = 540;
+const clamp = (x) => Math.min(1, Math.max(0, x));
+const smooth = (x) => { x = clamp(x); return x * x * (3 - 2 * x); };
+const up = ([x, y, z]) => new THREE.Vector3(x, z, -y);   // the measurements are Z up
+
+function lathe(profile, sides) {
+  const at = ([r, z], k) => up([r * Math.cos(2 * Math.PI * k / sides), r * Math.sin(2 * Math.PI * k / sides), z]);
+  const points = [];
+  for (let i = 0; i + 1 < profile.length; i++) for (let k = 0; k < sides; k++) {
+    const [a, b, c, d] = [at(profile[i], k), at(profile[i], k + 1), at(profile[i + 1], k + 1), at(profile[i + 1], k)];
+    points.push(a, b, c, a, c, d);
+  }
+  return new THREE.BufferGeometry().setFromPoints(points);
+}
+
+function box({ min, max }) {
+  const size = max.map((v, i) => v - min[i]);
+  const center = up(max.map((v, i) => (v + min[i]) / 2));
+  return new THREE.BoxGeometry(size[0], size[2], size[1]).translate(center.x, center.y, center.z);
+}
+
+const ready = fetch('measurements.json').then((r) => r.json()).then((spec) => {
+  const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true });
+  renderer.setSize(W, H, false);
+  const scene = new THREE.Scene();
+  const day = new THREE.Color(spec.sky), night = new THREE.Color('#141b33');
+  scene.background = new THREE.Color();
+  for (const part of spec.parts) {
+    const geometry = part.box ? box(part.box) : lathe(part.profile, part.sides);
+    const material = new THREE.MeshLambertMaterial({ color: part.color, flatShading: true, side: THREE.DoubleSide });
+    if (part.name === 'lamp') material.emissive.set(part.color);
+    scene.add(Object.assign(new THREE.Mesh(geometry, material), { name: part.name }));
+  }
+  const lights = spec.lights.map(({ from, strength }) => {
+    const light = new THREE.DirectionalLight('#ffffff', strength);
+    light.position.copy(up(from));
+    scene.add(light);
+    return { light, strength };
+  });
+  const beams = new THREE.Group();
+  beams.position.copy(up([0, 0, 5.17]));
+  for (const side of [1, -1]) {
+    const cone = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 4, 30, 24, 1, true),
+      new THREE.MeshBasicMaterial({ color: '#ffd166', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    cone.rotation.z = side * Math.PI / 2;
+    cone.position.x = side * 15.4;
+    beams.add(cone);
+  }
+  scene.add(beams);
+  const camera = new THREE.PerspectiveCamera(36, W / H, 0.1, 100);
+  return { spec, renderer, scene, day, night, lights, beams, camera, lamp: scene.getObjectByName('lamp') };
+});
+
+/** The measured camera, swung around its target by yaw radians and moved in or out. */
+function aim(camera, view, yaw, distance) {
+  const target = up(view.target);
+  const offset = up(view.position).sub(target).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).multiplyScalar(distance);
+  camera.position.copy(target).add(offset);
+  camera.fov = view.fov;
+  camera.updateProjectionMatrix();
+  camera.lookAt(target);
+}
+
+window.renderAt = async (t) => {
+  const { spec, renderer, scene, day, night, lights, beams, camera, lamp } = await ready;
+  // Each shot passes through its measured camera at its "at" time in shots.json.
+  if (t < 2) aim(camera, spec.cameras.approach, (t - 1) * 0.22, 1 - (t - 1) * 0.08);
+  else if (t < 4) aim(camera, spec.cameras.lamp, (t - 3) * -0.3, 1);
+  else aim(camera, spec.cameras.approach, 0.5 + (t - 5) * 0.08, 1.12);
+
+  const dusk = smooth((t - 4) / 0.8);
+  scene.background.lerpColors(day, night, dusk);
+  for (const { light, strength } of lights) light.intensity = strength * (1 - 0.82 * dusk);
+  lamp.material.emissiveIntensity = dusk;
+  beams.visible = dusk > 0;
+  beams.rotation.y = (t - 4) * 1.4;
+  for (const beam of beams.children) beam.material.opacity = 0.2 * dusk;
+  renderer.render(scene, camera);
+};
+</script>
+</body>
+</html>

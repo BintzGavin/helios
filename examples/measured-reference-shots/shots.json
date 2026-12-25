@@ -1,0 +1,9 @@
+{
+  "fps": 24,
+  "maxFrameMs": 250,
+  "shots": [
+    { "name": "approach", "start": 0, "end": 2, "at": 1, "reference": "references/approach.png", "maxReferenceDifference": 1 },
+    { "name": "lamp", "start": 2, "end": 4, "at": 3, "reference": "references/lamp.png", "maxReferenceDifference": 1 },
+    { "name": "night", "start": 4, "end": 6 }
+  ]
+}

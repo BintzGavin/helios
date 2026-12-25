@@ -184,11 +184,40 @@ Text counts as on screen in two cases:
 
 The check confirms that each word is present at its time. It doesn't check that the word is easy to read: use `helios sheet` for that.
 
+With `--shots`, it samples the first, middle and last frame of every shot in a shot table instead of `--samples` evenly spaced frames. It can compare a frame with a reference image, hold each shot to a render budget, and check that a rendered clip shows what the page draws:
+
+```bash
+helios verify page.html --shots shots.json                                   # before a long render
+helios render page.html -o out.mp4 --duration 6 --fps 24
+helios verify page.html --shots shots.json --clip out.mp4 --sheet shots.png   # then check the file
+```
+
+```json
+{
+  "fps": 24,
+  "maxFrameMs": 250,
+  "shots": [
+    { "name": "approach", "start": 0, "end": 2, "at": 1, "reference": "refs/approach.png", "maxReferenceDifference": 1 },
+    { "name": "night", "start": 2, "end": 6 }
+  ]
+}
+```
+
+- **Shots**: `name`, `start` and `end` in seconds, listed in order. `end` is exclusive, so a shot that ends at 2 and one that starts at 2 share no frame. Shots may overlap (a crossfade). `at` picks the moment that stands for the shot instead of its middle frame. A table holds up to 40 shots. Spans that no shot covers are reported, not failed.
+- **Reference**: an image path, relative to the table. The page's `at` frame is compared with it, and the share of clearly different pixels is reported. It fails only past the shot's `maxReferenceDifference`, a percentage. A pixel clearly differs when a channel is off by more than 32 of 255 levels, so a slight difference in light doesn't count: `--json` reports it as `shift`, the largest change in any area's average color. An image of another shape is letterboxed.
+- **Budget**: `maxFrameMs` fails any shot whose sampled frames take longer than that to draw and capture (the median). The time depends on the machine, so leave headroom. The report also estimates the time to draw every frame on one worker.
+- **Clip** (`--clip`): the same frames, decoded from the video. Each is compared with the page and with the clip's neighbouring frames, so a clip that is one frame late or early fails even when the two frames look alike. (Where almost nothing moves, it can still pass.) A changed grade, missing frames, and a different size or frame rate, fail too.
+- **Sheet** (`--sheet`): one PNG with a row per shot: reference, page, clip, and their difference ×4. A failing row is red and shows a failing frame.
+
+Only the sampled frames are checked, at up to 384 px on the long side. A small fault, or one between samples, can pass. Check the rendered file itself: a copy recompressed hard (around CRF 34) can fail on compression damage alone.
+
 **Options**:
 - `--duration <seconds>`: The span to sample (default: the composition's).
 - `--samples <n>`: The number of frames to compare (default: `6`).
 - `--cues <file>`: Timed text that must be on screen at its time. Accepts an `.srt` file, a `.vtt` file, or a `.json` file holding an array of `{ "text", "start", "end" }` in seconds. The JSON can also be an object whose `cues` or `words` array holds those, and `w`, `t0` and `t1` work as aliases.
-- `--json`: Print one JSON object, `{ ok, purity: { ok, samples, differing, noisy, message }, cues?: { ok, total, shown, missing: [{ text, start, end, seen }], message } }`. It exits 1 when `ok` is false. Argument and page errors go to stderr as `Verify failed: <reason>`, with no JSON.
+- `--shots <file>`: A shot table, as above. It can't be combined with `--crop`.
+- `--clip <video>`, `--sheet <png>`: With `--shots`, as above.
+- `--json`: Print one JSON object, `{ ok, purity: { ok, samples, differing, noisy, message }, shots?: { ok, fps, shots: [{ name, start, end, hero, frames, frameMs, reference?, clip? }], estimatedRenderSeconds, uncovered, problems, message }, cues?: { ok, total, shown, missing: [{ text, start, end, seen }], message } }`. It exits 1 when `ok` is false. Argument and page errors go to stderr as `Verify failed: <reason>`, with no JSON.
 - `--width`, `--height`, `--crop`, `--gpu`/`--no-gpu`: As for `still`.
 
 ### `helios check`

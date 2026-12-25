@@ -7,6 +7,8 @@ import type { CompositionInfo, ReadFrameTextOptions } from '@helios-project/rend
 import { compareFrames } from '../utils/compare-frames.js';
 import { checkCues, cueSampleTimes, readCueFile } from '../utils/cues.js';
 import type { Cue, CueCheck } from '../utils/cues.js';
+import { checkShots, planShots, readShotFile } from '../utils/shots.js';
+import type { PlannedShot } from '../utils/shots.js';
 import { DEFAULT_FPS, DEFAULT_HEIGHT, DEFAULT_WIDTH, parseCrop, parsePositive, parseRange, parseTimes, withCompositionUrl } from '../utils/render-options.js';
 
 /** More than this and a sheet stops being readable (and gets slow to build). */
@@ -80,6 +82,9 @@ export function registerFrameCommands(program: Command) {
       .option('--duration <seconds>', "Duration to sample (default: the composition's)")
       .option('--samples <number>', 'Frames to compare', '6')
       .option('--cues <file>', 'Timed text that must be on screen at its time (lyrics, captions): an .srt, .vtt or .json file')
+      .option('--shots <file>', 'Shot table (.json): check the first, middle and last frame of each shot, its reference image and its render budget')
+      .option('--clip <video>', 'With --shots: a video rendered from this page, whose frames must match it')
+      .option('--sheet <png>', 'With --shots: write a comparison sheet, one row per shot (reference, page, clip, difference)')
       .option('--json', 'Print the results as one JSON object')
   ).action(async (input, options) => {
     const restoreConsole = options.json ? consoleToStderr() : undefined;
@@ -87,18 +92,57 @@ export function registerFrameCommands(program: Command) {
       const samples = parsePositive(options.samples, '--samples', true)!;
       const durationFlag = parsePositive(options.duration, '--duration');
       const cues = options.cues ? readCueFile(options.cues) : undefined;
+      for (const flag of ['clip', 'sheet']) {
+        if (options[flag] && !options.shots) throw new Error(`--${flag} needs a shot table: pass --shots <file>`);
+      }
+      if (options.shots && options.crop) throw new Error('--crop does not work with --shots, which compares whole frames');
+      const table = options.shots ? readShotFile(options.shots) : undefined;
+      if (options.clip && !fs.existsSync(options.clip)) throw new Error(`${options.clip} does not exist`);
 
       const result = await withCompositionUrl(input, options.serve !== false, async (url) => {
-        const needsProbe = durationFlag === undefined || options.width === undefined || options.height === undefined;
+        const needsTiming = table ? table.fps === undefined : durationFlag === undefined;
+        const needsProbe = needsTiming || options.width === undefined || options.height === undefined;
         const info = needsProbe ? await probe(url, options) : undefined;
         const duration = durationFlag ?? info?.durationInSeconds;
-        if (duration === undefined) {
+        if (duration === undefined && !table) {
           throw new Error('The page declares no duration: pass --duration <seconds>');
         }
         const { width, height } = await pageSize(url, options, info);
-        const purity = await checkPurity(url, duration, samples, { width, height, crop: parseCrop(options.crop), browserConfig: browserConfig(options) });
+        const capture = { width, height, crop: parseCrop(options.crop), browserConfig: browserConfig(options) };
+
+        let times = Array.from({ length: samples }, (_, i) => round((i * duration!) / samples));
+        let shotPlan: { fps: number; planned: PlannedShot[]; frames: number[] } | undefined;
+        if (table) {
+          const tableEnd = Math.max(...table.shots.map((shot) => shot.end));
+          if (duration !== undefined && tableEnd > duration + 1e-6) {
+            throw new Error(`The shot table runs to ${round(tableEnd)}s, past the ${round(duration)}s duration`);
+          }
+          const fps = table.fps ?? info?.fps ?? DEFAULT_FPS;
+          const planned = planShots(table.shots, fps);
+          const frames = [...new Set(planned.flatMap((shot) => shot.frames))].sort((a, b) => a - b);
+          shotPlan = { fps, planned, frames };
+          // Unrounded, as a render seeks them: rounding could land on the wrong side of a cut.
+          times = frames.map((n) => n / fps);
+        }
+
+        const { purity, captures, timings } = await checkPurity(url, times, capture);
+        const shotCheck = table && shotPlan ? await checkShots({
+          table,
+          planned: shotPlan.planned,
+          fps: shotPlan.fps,
+          page: { width, height },
+          captures: new Map(shotPlan.frames.map((n, i) => [n, captures[i]])),
+          timings: new Map(shotPlan.frames.map((n, i) => [n, timings[i]])),
+          clip: options.clip,
+          sheet: options.sheet && path.resolve(process.cwd(), options.sheet),
+        }) : undefined;
         const cueCheck = cues ? await checkCuesOnScreen(url, cues, { width, height, browserConfig: browserConfig(options) }) : undefined;
-        return { ok: purity.ok && (cueCheck?.ok ?? true), purity, ...(cueCheck ? { cues: cueCheck } : {}) };
+        return {
+          ok: purity.ok && (shotCheck?.ok ?? true) && (cueCheck?.ok ?? true),
+          purity,
+          ...(shotCheck ? { shots: shotCheck } : {}),
+          ...(cueCheck ? { cues: cueCheck } : {}),
+        };
       });
 
       restoreConsole?.();
@@ -108,6 +152,9 @@ export function registerFrameCommands(program: Command) {
         if (result.purity.ok) console.log(result.purity.message);
         // Same wording as before timed text existed: tools read "Verify failed: Frames at …".
         else console.error('Verify failed:', result.purity.message);
+        if (result.shots?.ok) console.log(result.shots.message);
+        else if (result.shots) console.error(result.shots.message);
+        if (result.shots && options.sheet) console.log(`Wrote ${options.sheet}`);
         if (result.cues?.ok) console.log(result.cues.message);
         else if (result.cues) console.error(result.cues.message);
       }
@@ -203,13 +250,16 @@ interface PurityCheck {
  */
 async function checkPurity(
   url: string,
-  duration: number,
-  samples: number,
+  times: number[],
   capture: { width: number; height: number; crop?: { x: number; y: number; width: number; height: number }; browserConfig: ReturnType<typeof browserConfig> },
-): Promise<PurityCheck> {
-  const times = Array.from({ length: samples }, (_, i) => round((i * duration) / samples));
-  const forward = await captureFrames(url, times, capture);
-  const reversed = await captureFrames(url, [...times].reverse(), capture);
+): Promise<{ purity: PurityCheck; captures: Buffer[]; timings: number[][] }> {
+  const timings: number[][] = times.map(() => []);
+  // The first frame of each pass also pays for warm-up, so it only counts if nothing else does.
+  const cold: number[][] = times.map(() => []);
+  const record = (index: number, ms: number, first: boolean) => (first ? cold : timings)[index].push(ms);
+  const forward = await captureFrames(url, times, { ...capture, onFrame: (i, ms) => record(i, ms, i === 0) });
+  const reversed = await captureFrames(url, [...times].reverse(), { ...capture, onFrame: (i, ms) => record(times.length - 1 - i, ms, i === 0) });
+  const measured = timings.map((ms, i) => (ms.length > 0 ? ms : cold[i]));
   const frameWidth = capture.crop?.width ?? capture.width;
   const frameHeight = capture.crop?.height ?? capture.height;
   const comparisons = times.map((_, i) => compareFrames(forward[i], reversed[times.length - 1 - i], frameWidth, frameHeight));
@@ -218,7 +268,7 @@ async function checkPurity(
   const list = (ts: number[]) => ts.map((t) => `${Number(t.toFixed(3))}s`).join(', ');
 
   if (differing.length > 0) {
-    return {
+    return { captures: forward, timings: measured, purity: {
       ok: false,
       samples: times.length,
       differing,
@@ -233,13 +283,13 @@ async function checkPurity(
         'Chrome may then switch it between GPU and CPU rasterization, so its antialiasing depends on history. ' +
         "Create canvases you read back with getContext('2d', { willReadFrequently: true }), and reset the " +
         'context state (transform, globalAlpha, globalCompositeOperation, filter) at the start of every frame.',
-    };
+    } };
   }
   const message = noisy.length > 0
     ? `${times.length} sampled frames match rendered in order and in reverse: each frame depends only on t. ` +
       `(Frames at ${list(noisy)} differ by a few pixels of rendering noise, such as antialiasing; that is ignored.)`
     : `${times.length} sampled frames are identical rendered in order and in reverse: each frame depends only on t.`;
-  return { ok: true, samples: times.length, differing, noisy, message };
+  return { captures: forward, timings: measured, purity: { ok: true, samples: times.length, differing, noisy, message } };
 }
 
 /**
