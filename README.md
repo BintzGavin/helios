@@ -41,6 +41,8 @@ Stop reinventing animation in JavaScript. Use the platform.
 
 ---
 
+For operator-approved external visual plates, see [the optional Tripo/Muse workflow](./docs/fal-media-pilot.md). The Helios rendering pipeline remains deterministic and independent of the provider.
+
 ## ⚡️ Recommended Quickstart: Helios Skills
 
 **The fastest way to get started.** We offer guided skills so that with one prompt into Claude Code, Cursor, or Opencode, Openclaw, Pi, Hermes, etc. you can generate one of six professional video types:
