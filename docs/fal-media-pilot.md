@@ -1,0 +1,13 @@
+# Optional generated visual plates: Tripo / Muse pilot
+
+Helios remains the deterministic video composition, render and export system. Generated clips are source assets, not an alternative rendering core or a new public provider service.
+
+For the operator-approved private pilot, use the canonical [Gavitas media runner and instructions](https://github.com/BintzGavin/gavitas/blob/gavitas/fal-media-pilot-1226/skills/gavitas/references/fal-media-pilot.md). It owns allowlisted models, $20 aggregate atomic reservations, exact account estimates, approvals, deduplication and the private receipt/archive. Do not create a separate Helios budget, expose a key to browser components or pass it through agents. This documentation does not enable any live provider.
+
+**Suggested workflow:** storyboard the Helios timeline with code, lock the composition camera/framing and choose one high-impact shot. Render a reference still or a short scene plate. With rights and spend approved, the trusted operator can use Muse image-to-video for a first frame, reference-to-video for a location/character reference, or video-to-video for a specific treatment. Capture model, source hashes, provider request, reserved/quoted cost and output checksum. Review side by side against the original at matched frames. Keep raw outputs private; remove the native audio stream before importing a visual-only MP4. Do not use provider-generated music. Use only separately authorized audio in the actual composition.
+
+Import the approved visual plate via Helios' existing normal local media asset/HTML video workflow; no network dependency on the provider in the finished project. Explicitly set dimensions, time interval, crop and deterministic time mapping. Validate camera/identity drift, contact/action continuity, crop, frame seeking, first and last frames, overlays, final export and target-device playback. Render/export the complete composition using the normal Helios tooling. Video output is a cinematic plate, not geographic proof or gameplay state.
+
+For 3D objects, Tripo H3.5 can supply organic-object mesh candidates from approved images. Clean, normalize, retopologize and rig independently in Blender; validate weights and moving contact before rendering. Do not treat a raw Tripo mesh or provider task ID as a production animation rig. Code and measured references remain the source of truth for geometric accuracy and simulation.
+
+The pilot is intentionally limited to 4–15 second 720p visual clips and four outstanding requests; no auto-submits from the renderer, no new SDK dependencies, and no cloud deployment. The runner's tests exercise mocks/CLI only and actual provider acceptance remains unverified until an authorized operator runs a sample.
