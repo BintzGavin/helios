@@ -79,20 +79,26 @@ export class RenderJobs {
     return [...this.jobs.values()].filter((job) => job.status === 'running');
   }
 
+  // Cancellation is a UI status, not a process-exit receipt. Do not release a slot,
+  // an output lease, or a retained child until the completion callback settles.
+  private active(): JobState[] {
+    return [...this.jobs.values()].filter((job) => job.finishedAt === undefined);
+  }
+
   get(id: string): RenderJob | undefined {
     return this.jobs.get(id);
   }
 
   start(args: string[], output: { abs: string; rel: string }, duration?: number): RenderJob {
-    const running = this.running();
+    const running = this.active();
     if (running.length >= this.maxConcurrent) {
       throw new JobLimitError(
         `A render is already running (jobId ${running.map((job) => job.id).join(', ')}). ` +
-        'Wait for it with get_render_status, or stop it with cancel_render.',
+        'Wait for it with get_render_status, or stop it with cancel_render. Cancelled processes release capacity only after exit.',
       );
     }
     // Includes cancelled renders whose process hasn't exited yet: they may still write the file.
-    const clash = [...this.jobs.values()].find((job) => job.finishedAt === undefined && job.output === output.abs);
+    const clash = running.find((job) => job.output === output.abs);
     if (clash) {
       throw new JobLimitError(`A render to ${output.rel} is still running (jobId ${clash.id}); wait for it or pick another output.`);
     }
@@ -132,12 +138,17 @@ export class RenderJobs {
         if (exit.code === 0) {
           try {
             const stat = await fs.promises.stat(job.output);
-            job.bytes = stat.size;
-            job.status = 'completed';
-            job.progress = 1;
+            // A cancel may arrive while the filesystem stat is pending.
+            if (job.status === 'running') {
+              job.bytes = stat.size;
+              job.status = 'completed';
+              job.progress = 1;
+            }
           } catch {
-            job.status = 'failed';
-            job.error = `The render finished but ${job.outputRel} was not written`;
+            if (job.status === 'running') {
+              job.status = 'failed';
+              job.error = `The render finished but ${job.outputRel} was not written`;
+            }
           }
         } else {
           job.status = 'failed';
@@ -146,6 +157,7 @@ export class RenderJobs {
             || `helios render exited with ${exit.signal ?? `code ${exit.code}`}`;
         }
       }
+      if (job.killTimer) clearTimeout(job.killTimer);
       job.finishedAt = this.now();
       this.emit(job);
       resolveDone();
@@ -166,9 +178,9 @@ export class RenderJobs {
     return job;
   }
 
-  /** Cancels every running render and waits (up to the grace period plus a second) for them to exit. */
+  /** Cancels every active render and waits (up to the grace period plus a second) for them to exit. */
   async cancelAll(): Promise<void> {
-    const running = this.running();
+    const running = this.active();
     for (const job of running) this.cancel(job.id);
     await Promise.race([
       Promise.all(running.map((job) => job.done)),
@@ -269,7 +281,7 @@ export class RenderJobs {
 
   /** Forgets the oldest finished jobs once there are too many. */
   private prune(): void {
-    const finished = [...this.jobs.values()].filter((job) => job.status !== 'running');
+    const finished = [...this.jobs.values()].filter((job) => job.finishedAt !== undefined);
     for (const job of finished.slice(0, Math.max(0, finished.length - MAX_FINISHED_JOBS))) {
       this.jobs.delete(job.id);
     }
